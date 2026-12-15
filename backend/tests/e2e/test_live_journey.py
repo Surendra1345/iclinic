@@ -4,9 +4,9 @@ Skipped unless E2E_BASE_URL is set, because it books and cancels a real appointm
 
     # start the backend (docker compose up -d, or uvicorn), then:
     $env:E2E_BASE_URL="http://localhost:8000"
-    $env:E2E_PATIENT_NAME="Surendra"
-    $env:E2E_PATIENT_DOB="3 September 2004"      # a seeded patient with NO active appointment
-    $env:E2E_PATIENT_PHONE="+919986251229"       # that patient's phone, to tell them apart from same-named patients
+    $env:E2E_PATIENT_NAME="Vikram Pillai"
+    $env:E2E_PATIENT_DOB="2 December 1969"      # a seeded patient with NO active appointment
+    $env:E2E_PATIENT_PHONE="+919000000107"       # that patient's phone, to tell them apart from same-named patients
     $env:E2E_FRONTDESK_EMAIL="frontdesk@gmail.com"
     $env:E2E_FRONTDESK_PASSWORD="frontdesk@123"
     uv run pytest tests/e2e -q -s
