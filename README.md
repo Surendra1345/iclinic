@@ -243,7 +243,8 @@ uv run alembic upgrade head
 
 ### 4. Seed Clinic Data (Optional)
 
-Populate initial clinic branches, doctors, appointment types, test patients, and schedule slots:
+Populate initial clinic branches, doctors, appointment types, fictional demo patients, and schedule slots
+(today plus the next 21 days):
 ```bash
 # Preview the data without modifying the database (dry-run)
 uv run python -m src.data.seed --preview
@@ -253,7 +254,15 @@ uv run python -m src.data.seed
 
 # Wipe old test seed data cleanly and re-populate from scratch
 uv run python -m src.data.seed --reset
+
+# Also add sample bookings, one reschedule, one cancellation and a few chats for the dashboard.
+# They go through the real appointment service, and repeating the command adds nothing twice.
+uv run python -m src.data.seed --demo
 ```
+
+With Docker, run these inside the backend container, for example
+`docker compose exec backend python -m src.data.seed --demo` (run `alembic upgrade head` first on a new database).
+To start from an empty database again: `docker compose down -v`, `docker compose up -d`, then migrate and seed.
 
 ### 5. Run the Development Server
 
@@ -272,9 +281,9 @@ appointment for a test patient. It is skipped unless these are set (PowerShell s
 
 ```powershell
 $env:E2E_BASE_URL="http://localhost:8000"
-$env:E2E_PATIENT_NAME="Surendra"
-$env:E2E_PATIENT_DOB="3 September 2004"     # a seeded patient with no active appointment
-$env:E2E_PATIENT_PHONE="+919986251229"      # that patient's phone
+$env:E2E_PATIENT_NAME="Vikram Pillai"
+$env:E2E_PATIENT_DOB="2 December 1969"      # a seeded patient with no active appointment
+$env:E2E_PATIENT_PHONE="+919000000107"      # that patient's phone
 $env:E2E_FRONTDESK_EMAIL="frontdesk@gmail.com"
 $env:E2E_FRONTDESK_PASSWORD="frontdesk@123"
 uv run pytest tests/e2e -q -s

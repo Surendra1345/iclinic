@@ -5,11 +5,15 @@ Seeds the 5 initial static tables:
   1. locations (4 Chennai branches)
   2. providers (16 doctors, 4 per branch)
   3. appointment_types (all strictly 30 minutes with prep instructions)
-  4. slots (1,344 30-minute slots; derived via provider -> location)
-  5. patients (sample test patients for outbound calls & verification)
+  4. slots (30-minute slots for every doctor; 4,224 for the default 22-day window)
+  5. patients (8 fictional demo patients for outbound calls & verification)
 
-Date range: today and the next 6 days (inclusive), Asia/Kolkata (IST). Re-run it to add the coming days.
+Date range: today and the next 21 days (inclusive), Asia/Kolkata (IST). Re-run it to add the coming days.
 Daily windows: 09:00-12:00 and 14:00-17:00 (30-minute slots).
+
+Optional demo data (sample bookings, one reschedule, one cancellation and a few chats, all created
+through the real appointment service so the usual rules and audit rows apply). It is safe to repeat:
+    uv run python -m src.data.seed --demo
 
 Run:
     uv run python -m src.data.seed
@@ -99,15 +103,19 @@ APPOINTMENT_TYPES = [
 # 4. SAMPLE PATIENTS (For testing outbound calls & identity verification - FR-6)
 # ─────────────────────────────────────────────────────────────────────────────
 PATIENTS = [
-    ("Surendra", date(2003, 12, 14), "+916303023283", "surendrareddy49175@gmail.com"),
-    ("Sreekesh", date(2003, 1, 22), "+919494488909", "sreekesh@gmail.com"),
-    ("Kiran", date(2004, 12, 25), "+919080628116", "kiranrohitht@gmail.com"),
-    ("Ramya", date(2004,11,5), "+919344348174", "sudharamya2404@gmail.com"),
-    ("Surendra", date(2004, 9, 3), "+919986251229", "surendra@gmail.com"),
+    # Entirely fictional demo people: made-up names, +91 9000000xxx numbers and example.com emails.
+    ("Aarav Menon", date(1990, 4, 12), "+919000000101", "aarav.menon@example.com"),
+    ("Diya Kapoor", date(1985, 9, 23), "+919000000102", "diya.kapoor@example.com"),
+    ("Rohan Iyer", date(1978, 1, 30), "+919000000103", "rohan.iyer@example.com"),
+    ("Meera Nair", date(1995, 6, 18), "+919000000104", "meera.nair@example.com"),
+    ("Kabir Malhotra", date(2001, 11, 5), "+919000000105", "kabir.malhotra@example.com"),
+    ("Ishita Bose", date(1988, 3, 9), "+919000000106", "ishita.bose@example.com"),
+    ("Vikram Pillai", date(1969, 12, 2), "+919000000107", "vikram.pillai@example.com"),
+    ("Sana Qureshi", date(1999, 7, 27), "+919000000108", "sana.qureshi@example.com"),
 ]
 
 DATE_START = datetime.now(IST).date()
-DATE_END = DATE_START + timedelta(days=6)
+DATE_END = DATE_START + timedelta(days=21)
 SESSION_WINDOWS = [(time(9, 0), time(12, 0)), (time(14, 0), time(17, 0))]
 SLOT_MINUTES = 30
 
@@ -156,7 +164,7 @@ def iter_slots(day: date):
             current_time += timedelta(minutes=SLOT_MINUTES)
 
 
-async def main(reset: bool = False):
+async def main(reset: bool = False, demo: bool = False):
     async with engine.begin() as connection:
         # 1. Verify tables exist
         required_tables = ("locations", "providers", "appointment_types", "slots", "patients")
@@ -179,17 +187,38 @@ async def main(reset: bool = False):
             if app_count > 0:
                 print(f"[!] Warning: Found {app_count} operational appointments in database.")
                 print("    Preserving booked records. Cleaning unbooked seed slots & patients...")
+                # Reschedule audit rows keep pointing at the slot the patient moved away from.
                 await connection.execute(
-                    text("DELETE FROM slots WHERE created_by = :seed_by AND id NOT IN (SELECT slot_id FROM appointments)"),
+                    text("""
+                        DELETE FROM slots
+                        WHERE created_by = :seed_by
+                          AND id NOT IN (SELECT slot_id FROM appointments)
+                          AND NOT EXISTS (
+                              SELECT 1 FROM appointment_reschedules r
+                              WHERE r.old_slot_id = slots.id OR r.new_slot_id = slots.id
+                          )
+                    """),
                     {"seed_by": SEED_BY},
                 )
                 await connection.execute(
-                    text("DELETE FROM patients WHERE created_by = :seed_by AND id NOT IN (SELECT patient_id FROM appointments)"),
+                    text("""
+                        DELETE FROM patients
+                        WHERE created_by = :seed_by
+                          AND id NOT IN (SELECT patient_id FROM appointments)
+                          AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.patient_id = patients.id)
+                    """),
                     {"seed_by": SEED_BY},
                 )
             else:
                 await connection.execute(text("DELETE FROM slots WHERE created_by = :seed_by"), {"seed_by": SEED_BY})
-                await connection.execute(text("DELETE FROM patients WHERE created_by = :seed_by"), {"seed_by": SEED_BY})
+                await connection.execute(
+                    text("""
+                        DELETE FROM patients
+                        WHERE created_by = :seed_by
+                          AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.patient_id = patients.id)
+                    """),
+                    {"seed_by": SEED_BY},
+                )
                 await connection.execute(text("DELETE FROM appointment_types WHERE created_by = :seed_by"), {"seed_by": SEED_BY})
                 await connection.execute(text("DELETE FROM providers WHERE created_by = :seed_by"), {"seed_by": SEED_BY})
                 await connection.execute(text("DELETE FROM locations WHERE created_by = :seed_by"), {"seed_by": SEED_BY})
@@ -352,6 +381,11 @@ async def main(reset: bool = False):
         print("[+] Slot duration:            30 minutes (09:00-12:00 & 14:00-17:00 IST)")
         print("==========================================\n")
 
+    if demo:
+        # Imported here so a plain seed run never loads the booking code.
+        from src.data.seed_demo import run_demo
+        await run_demo()
+
 
 def mask_phone(phone_str: str) -> str:
     """Masks phone numbers for preview output."""
@@ -421,5 +455,6 @@ if __name__ == "__main__":
         preview_slots()
     else:
         reset_mode = "--reset" in sys.argv
-        asyncio.run(main(reset=reset_mode))
+        demo_mode = "--demo" in sys.argv
+        asyncio.run(main(reset=reset_mode, demo=demo_mode))
 
