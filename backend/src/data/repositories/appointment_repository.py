@@ -203,4 +203,4 @@ class AppointmentRepository:
         The slot start time must be passed in (loaded from the slot relation).
         """
         cutoff = timedelta(hours=settings.RESCHEDULE_CANCEL_CUTOFF_HOURS)
-        return slot_start_time - datetime.utcnow() < cutoff
+        return slot_start_time - datetime.now(timezone.utc) < cutoff

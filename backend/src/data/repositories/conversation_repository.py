@@ -35,7 +35,7 @@ class ConversationRepository:
             patient_id=patient_id,
             current_state=ConversationState.STARTED,
             confirmation_status=ConfirmationStatusType.PENDING,
-            started_at=datetime.utcnow(),
+            started_at=datetime.now(timezone.utc),
             collected_details={"call_sid": call_sid} if call_sid else {},
             state_history=[],
             messages=[],
@@ -68,7 +68,7 @@ class ConversationRepository:
         convo = await self.db.get(Conversation, conversation_id)
         if convo:
             history: list = list(convo.state_history or [])
-            history.append({"state": new_state.value, "at": datetime.utcnow().isoformat()})
+            history.append({"state": new_state.value, "at": datetime.now(timezone.utc).isoformat()})
             await self.db.execute(
                 update(Conversation)
                 .where(Conversation.id == conversation_id)
@@ -87,7 +87,7 @@ class ConversationRepository:
         convo = await self.db.get(Conversation, conversation_id)
         if not convo:
             return
-        values: dict[str, Any] = {"updated_at": datetime.utcnow()}
+        values: dict[str, Any] = {"updated_at": datetime.now(timezone.utc)}
         history = list(convo.state_history or [])
         keep_confirmation = (
             convo.current_state == ConversationState.CONFIRMATION_SENT and state == ConversationState.BOOKED
@@ -115,7 +115,7 @@ class ConversationRepository:
         await self.db.execute(
             update(Conversation)
             .where(Conversation.id == conversation_id)
-            .values(identity_verified_at=datetime.utcnow())
+            .values(identity_verified_at=datetime.now(timezone.utc))
         )
         await self.db.commit()
 
@@ -134,7 +134,7 @@ class ConversationRepository:
                 {
                     "role": role,       # "patient" | "agent"
                     "content": content,
-                    "at": datetime.utcnow().isoformat(),
+                    "at": datetime.now(timezone.utc).isoformat(),
                     **(metadata or {}),
                 }
             )
@@ -213,7 +213,7 @@ class ConversationRepository:
         await self.db.execute(
             update(Conversation)
             .where(Conversation.id == conversation_id)
-            .values(current_state=state, outcome=outcome, updated_at=datetime.utcnow())
+            .values(current_state=state, outcome=outcome, updated_at=datetime.now(timezone.utc))
         )
         await self.db.commit()
 
@@ -227,7 +227,7 @@ class ConversationRepository:
         convo = await self.db.get(Conversation, conversation_id)
         if convo is None:
             return
-        values: dict[str, Any] = {"confirmation_status": status, "updated_at": datetime.utcnow()}
+        values: dict[str, Any] = {"confirmation_status": status, "updated_at": datetime.now(timezone.utc)}
         if delivered and convo.current_state != ConversationState.CONFIRMATION_SENT:
             history = list(convo.state_history or [])
             history.append({"state": ConversationState.CONFIRMATION_SENT.value, "at": datetime.now(timezone.utc).isoformat()})
@@ -240,7 +240,7 @@ class ConversationRepository:
         await self.db.execute(
             update(Conversation)
             .where(Conversation.id == conversation_id)
-            .values(ended_at=datetime.utcnow(), updated_at=datetime.utcnow())
+            .values(ended_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc))
         )
         await self.db.commit()
 
@@ -261,7 +261,7 @@ class ConversationRepository:
             update(Conversation)
             .where(Conversation.id == conversation_id)
             .values(
-                ended_at=datetime.utcnow(),
+                ended_at=datetime.now(timezone.utc),
                 current_state=ConversationState.BOOKED
                 if outcome == OutcomeType.BOOKED
                 else ConversationState.RESCHEDULED

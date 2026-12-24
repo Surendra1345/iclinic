@@ -69,7 +69,7 @@ def verify_token(token: Optional[str]) -> Optional[str]:
 
 
 class LoginRateLimiter:
-    """Blocks repeated failed logins from the same client (in memory, per server process)."""
+    """Blocks repeated failed logins for one key, an address or an account (in memory, per server process)."""
 
     def __init__(self, max_failures: int = 5, window_seconds: int = 300) -> None:
         self.max_failures = max_failures
@@ -93,4 +93,8 @@ class LoginRateLimiter:
         self._failures.pop(key, None)
 
 
+# Failures are counted twice: per visitor address (tight) and per account (loose). Counting only per account would let
+# anyone lock the real front desk out by guessing their email; counting only per address would let an attacker with
+# many addresses try passwords at will.
 login_limiter = LoginRateLimiter()
+account_limiter = LoginRateLimiter(max_failures=20, window_seconds=900)

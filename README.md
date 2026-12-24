@@ -103,7 +103,8 @@ The model chooses; the **tools enforce the rules**, so a wrong choice is refused
 
 - Nothing about a patient works until their name and date of birth match (or they are registered); two failed checks go to the front desk, and the patient is never told which detail failed.
 - A time can only be held if a search in this conversation offered it.
-- A booking, change or cancellation is written only if the *previous* turn recorded a yes/no question for it and the patient's own words in the current message contain the consent the model quotes.
+- A booking, change or cancellation is written only if the *previous* turn recorded a yes/no question for it, the patient's own words in the current message contain the consent the model quotes, and plain code agrees that message is a clear yes (a "no", "not", "but", "instead", a question or a different action all stop the write, and the patient is asked again).
+- A held time that ran out while the patient decided is taken again just before writing. If someone else has it by then, nothing is booked and other times are offered.
 - One active appointment per patient, and the 24 hour cutoff, are enforced by the tools and the booking service.
 
 If no model can be reached, the turn is rolled back and the patient gets one apology. The database is changed only through the tools, never by the model directly.
@@ -126,6 +127,23 @@ Set these in the environment (`.env`); only the key is required:
 | `DIAGNOSTICS_API_KEY` | Enables `GET /internal/diagnostics/llm` (header `X-Diagnostics-Key`) |
 
 Every message, including names and dates of birth, is sent to the model provider. Another provider can be added by implementing `LLMProvider` in `core/services/llm_service.py`.
+
+### Protecting the public endpoints
+
+The patient chat, the browser voice assistant and the call trigger are open to visitors, so they are limited. All of these are optional; the defaults are shown.
+
+| Variable | Purpose |
+|---|---|
+| `OUTBOUND_CALL_ALLOWED_NUMBERS` | Numbers `POST /api/calls/trigger` may dial (comma separated) |
+| `OUTBOUND_CALL_REQUIRE_ALLOWLIST` | When `true`, an empty list means no call can be placed. Default `true` in production (`APP_ENV=production`), `false` otherwise |
+| `RATE_LIMIT_ENABLED` | `true`; set `false` only for load tests |
+| `RATE_LIMIT_CHAT_PER_MINUTE` | Chat messages per visitor address per minute (30) |
+| `RATE_LIMIT_VOICE_PER_MINUTE` | Voice session, turn and speech requests per visitor address per minute (30) |
+| `RATE_LIMIT_CALL_TRIGGER_PER_HOUR` | Outbound calls started per visitor address per hour (5) |
+| `CHAT_MAX_MESSAGE_CHARS`, `TTS_MAX_CHARS`, `VOICE_MAX_AUDIO_BYTES` | Longest chat message (2000), text to speak (1000) and voice recording (10 MB) |
+| `CORS_ALLOWED_ORIGINS` | Other websites allowed to call the API (comma separated). The site and API share one address, so production needs none; development allows any origin when it is empty |
+
+Limits are counted per backend process and per visitor address (read from `X-Forwarded-For` only when the request comes from your own proxy). Failed front desk logins are limited per address (5 in 5 minutes) and per account (20 in 15 minutes), so one visitor cannot lock the real front desk out. At start-up the backend logs a warning for each weak or missing setting (a short `AUTH_SECRET`, no Twilio token, no model key, and so on).
 
 ---
 

@@ -9,7 +9,7 @@ from html import escape
 from uuid import uuid4
 
 from typing import Optional
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 
@@ -21,10 +21,13 @@ from src.handlers.http_clients.gemini_service import GeminiService
 from src.handlers.http_clients.sarvam_service import SarvamService
 from src.core.services.conversation_turn_service import conversation_turn_service
 from src.utils.indic_lexicon import quick_english
+from src.utils.security import rate_limited
 from src.handlers.http_clients.audio_storage_service import audio_storage_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/voice-assistant", tags=["Browser Voice Assistant"])
+# One shared allowance for session, turn and speech calls, per visitor address.
+_voice_limit = rate_limited("voice", settings.RATE_LIMIT_VOICE_PER_MINUTE, 60)
 from src.schemas.voice import TTSRequest
 sarvam_service = SarvamService()
 gemini_service = GeminiService()
@@ -156,7 +159,7 @@ def _voice_processing_message(language: str) -> str:
     return _VOICE_PROCESSING_MESSAGES.get(_normalize_language(language), _VOICE_PROCESSING_MESSAGES["en-IN"])
 
 
-@router.post("/session")
+@router.post("/session", dependencies=[Depends(_voice_limit)])
 async def create_voice_session():
     session_id = f"browser_voice_{uuid4().hex}"
     greeting = f"Hello! Welcome to {settings.CLINIC_NAME}. How can I help you today?"
@@ -177,10 +180,10 @@ async def create_voice_session():
     }
 
 
-@router.post("/turn")
+@router.post("/turn", dependencies=[Depends(_voice_limit)])
 async def process_voice_turn(
     audio: UploadFile = File(...),
-    session_id: str = Form(...),
+    session_id: str = Form(..., pattern=r"^[A-Za-z0-9_-]{1,64}$"),
 ):
     # Create the voice conversation before STT so an input that the provider
     # cannot transcribe is still visible in conversation history.
@@ -201,7 +204,9 @@ async def process_voice_turn(
         ) if conversation else "en-IN"
         stt_language = saved_language if saved_language in {"ta-IN", "te-IN"} else "unknown"
 
-    audio_bytes = await audio.read()
+    audio_bytes = await audio.read(settings.VOICE_MAX_AUDIO_BYTES + 1)
+    if len(audio_bytes) > settings.VOICE_MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=413, detail="That recording is too long. Please speak in shorter turns.")
     if not audio_bytes:
         async with AsyncSessionLocal() as session:
             conversation_repo = ConversationRepository(session)
@@ -418,13 +423,18 @@ async def process_voice_turn(
     }
 
 
-@router.post("/tts")
+@router.post("/tts", dependencies=[Depends(_voice_limit)])
 async def generate_voice_assistant_tts(req: TTSRequest):
     if not req.text.strip():
         raise HTTPException(status_code=400, detail="Text cannot be empty.")
-    generated_audio = await sarvam_service.text_to_speech(req.text.strip(), target_language_code=req.language)
+    try:
+        generated_audio = await sarvam_service.text_to_speech(req.text.strip(), target_language_code=req.language)
+    except Exception:
+        logger.exception("Speech synthesis failed")
+        generated_audio = None
     if not generated_audio:
-        raise HTTPException(status_code=500, detail="Failed to synthesize speech.")
+        # The speech provider is missing or down. The page falls back to the browser's own voice.
+        raise HTTPException(status_code=503, detail="Speech is temporarily unavailable.")
     audio_id = await audio_storage_service.store(generated_audio)
     return {"audio_url": f"/api/voice-assistant/audio/{audio_id}"}
 

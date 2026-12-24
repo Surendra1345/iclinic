@@ -1,5 +1,4 @@
 """Sarvam AI service — Speech-to-Text (Saaras v3) and Text-to-Speech (Bulbul v3)."""
-import audioop
 import base64
 import io
 import logging
@@ -9,10 +8,20 @@ from typing import Optional
 import wave
 import httpx
 
+try:
+    import audioop  # removed from the standard library in Python 3.13
+except ModuleNotFoundError:  # pragma: no cover - depends on the Python version
+    audioop = None
+
 from src.config.settings import settings
 from src.observability.metrics import provider_request_duration_seconds
 
 logger = logging.getLogger(__name__)
+
+
+def _require_audioop() -> None:
+    if audioop is None:
+        raise RuntimeError("mu-law conversion needs the audioop module (Python 3.12 or older, or the audioop-lts package)")
 
 
 class SarvamService:
@@ -151,6 +160,7 @@ class SarvamService:
         Convert Twilio 8kHz 8-bit mu-law audio to 16kHz 16-bit mono WAV for Sarvam STT.
         Ultra-fast lossless conversion via audioop.
         """
+        _require_audioop()
         # Convert 8-bit mu-law to 16-bit linear PCM (at 8000 Hz)
         pcm_data = audioop.ulaw2lin(mulaw_bytes, 2)
         # Resample from 8000 Hz to 16000 Hz for optimal STT accuracy
@@ -170,6 +180,7 @@ class SarvamService:
         Convert Sarvam WAV output to Twilio 8kHz 8-bit mu-law audio.
         Ensures exact format required by Twilio Media Streams.
         """
+        _require_audioop()
         with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
             nchannels = wf.getnchannels()
             sampwidth = wf.getsampwidth()

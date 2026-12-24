@@ -133,8 +133,8 @@ def _neighbour_times(moment: datetime) -> str:
 
 
 def _utc_iso(moment: datetime) -> str:
-    """The app stores message times as naive UTC ISO strings; do the same so the dashboard reads them alike."""
-    return moment.astimezone(timezone.utc).replace(tzinfo=None).isoformat()
+    """Message times as UTC ISO strings with their offset, exactly as the app writes them."""
+    return moment.astimezone(timezone.utc).isoformat()
 
 
 # ── transcript building ───────────────────────────────────────────────────────

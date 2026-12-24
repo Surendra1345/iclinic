@@ -55,6 +55,7 @@ class CallState(TypedDict, total=False):
     active_appointment_details: Optional[Dict[str, Any]]
     target_slot_id: Optional[str]     # the slot currently held for this patient
     target_slot_details: Optional[Dict[str, Any]]
+    hold_expires_at: Optional[str]    # ISO time (UTC) when the hold on target_slot_id runs out
     offered_slots: Optional[List[Dict[str, Any]]]
     booking_confirmed: bool           # a booking, reschedule or cancellation was completed this turn
 
@@ -83,7 +84,7 @@ PERSISTED_DEFAULTS: Dict[str, Any] = {
     "intent": None, "awaiting": None, "pending_confirmation": None,
     "preferred_language": None, "language_confirmed": False, "language_confidence": None,
     "active_appointment_id": None, "active_appointment_details": None,
-    "target_slot_id": None, "target_slot_details": None, "offered_slots": [],
+    "target_slot_id": None, "target_slot_details": None, "hold_expires_at": None, "offered_slots": [],
     "handoff_required": False, "handoff_reason": None, "handoff_completed": False,
     "frontdesk_alert_sent": False, "is_emergency": False,
     "is_completed": False, "booking_confirmed": False,

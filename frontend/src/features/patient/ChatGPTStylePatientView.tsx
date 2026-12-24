@@ -1,3 +1,4 @@
+import { friendlyRequestError } from '../../lib/errors'
 import { formatClockIST } from '../../lib/utils'
 import React, { useState, useRef, useEffect } from 'react'
 import {
@@ -72,11 +73,13 @@ export const ChatGPTStylePatientView: React.FC = () => {
       }
 
       setMessages((prev) => [...prev, botMsg])
-    } catch {
+    } catch (error) {
       const fallbackMsg: ChatMessage = {
         id: `err_${Date.now()}`,
         sender: 'assistant',
-        text: 'I apologize, I encountered an issue contacting the scheduling server. Please try again or use the Call tag to receive a phone call.',
+        text:
+          friendlyRequestError(error) ??
+          'I apologize, I encountered an issue contacting the scheduling server. Please try again or use the Call tag to receive a phone call.',
         timestamp: formatClockIST(),
       }
       setMessages((prev) => [...prev, fallbackMsg])
@@ -291,6 +294,7 @@ export const ChatGPTStylePatientView: React.FC = () => {
             <textarea
               ref={textareaRef}
               rows={1}
+              maxLength={2000}
               value={inputText}
               onChange={handleTextareaChange}
               onKeyDown={handleKeyDown}

@@ -8,9 +8,14 @@ export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs))
 }
 
+// The backend sends times in UTC. Older records were written without a zone ("2026-12-15T05:58:24"), which the
+// browser would read as its own local time and show hours off, so a date-time with no zone is read as UTC.
+const DATE_TIME_WITHOUT_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/
+
 function toDate(value?: string | number | Date | null): Date | null {
   if (value === undefined || value === null || value === '') return null
-  const date = value instanceof Date ? value : new Date(value)
+  const normalised = typeof value === 'string' && DATE_TIME_WITHOUT_ZONE.test(value) ? `${value}Z` : value
+  const date = normalised instanceof Date ? normalised : new Date(normalised)
   return Number.isNaN(date.getTime()) ? null : date
 }
 

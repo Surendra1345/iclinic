@@ -1,15 +1,20 @@
 """Request / response schemas for the chat and front-desk dashboard endpoints."""
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from src.config.settings import settings
+
+# Chat and voice sessions are identified by this id; limiting its shape keeps junk out of the database.
+SESSION_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
 
 
 class ChatMessageRequest(BaseModel):
-    message: str
-    patient_phone: Optional[str] = None
-    patient_name: Optional[str] = None
-    patient_email: Optional[str] = None
-    session_id: Optional[str] = None
+    message: str = Field(max_length=settings.CHAT_MAX_MESSAGE_CHARS)
+    patient_phone: Optional[str] = Field(default=None, max_length=30)
+    patient_name: Optional[str] = Field(default=None, max_length=120)
+    patient_email: Optional[str] = Field(default=None, max_length=254)
+    session_id: Optional[str] = Field(default=None, pattern=SESSION_ID_PATTERN)
     generate_audio: Optional[bool] = False
 
 
