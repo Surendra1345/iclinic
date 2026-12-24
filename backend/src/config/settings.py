@@ -16,8 +16,14 @@ class Settings(BaseSettings):
     TWILIO_ACCOUNT_SID: str = os.getenv("TWILIO_ACCOUNT_SID", "")
     TWILIO_AUTH_TOKEN: str = os.getenv("TWILIO_AUTH_TOKEN", "")
     TWILIO_PHONE_NUMBER: str = os.getenv("TWILIO_PHONE_NUMBER", "")
-    # Comma-separated phone numbers the call trigger may dial. Empty means no restriction.
+    # Comma-separated phone numbers the call trigger may dial.
     OUTBOUND_CALL_ALLOWED_NUMBERS: str = os.getenv("OUTBOUND_CALL_ALLOWED_NUMBERS", "")
+    # When true, an empty allowlist means "dial nobody". Defaults to true in production so a public server cannot
+    # be used to call arbitrary numbers; set OUTBOUND_CALL_REQUIRE_ALLOWLIST=false to opt out.
+    OUTBOUND_CALL_REQUIRE_ALLOWLIST: bool = os.getenv(
+        "OUTBOUND_CALL_REQUIRE_ALLOWLIST",
+        "true" if os.getenv("APP_ENV", "development").lower() == "production" else "false",
+    ).lower() in {"1", "true", "yes"}
 
     # ── Email notifications (SMTP) ───────────────────────────────────────
     SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com")
@@ -135,6 +141,18 @@ class Settings(BaseSettings):
     FRONTDESK_PASSWORD: str = os.getenv("FRONTDESK_PASSWORD", "")
     AUTH_SECRET: str = os.getenv("AUTH_SECRET", "")
     AUTH_TOKEN_TTL_MINUTES: int = int(os.getenv("AUTH_TOKEN_TTL_MINUTES", "480"))
+
+    # ── Public endpoint protection ────────────────────────────────────────
+    # Browser origins allowed to call the API from another address (comma-separated). The shipped setup serves the
+    # site and the API from one address, so production needs none; development allows any origin by default.
+    CORS_ALLOWED_ORIGINS: str = os.getenv("CORS_ALLOWED_ORIGINS", "")
+    RATE_LIMIT_ENABLED: bool = os.getenv("RATE_LIMIT_ENABLED", "true").lower() in {"1", "true", "yes"}
+    RATE_LIMIT_CHAT_PER_MINUTE: int = int(os.getenv("RATE_LIMIT_CHAT_PER_MINUTE", "30"))
+    RATE_LIMIT_VOICE_PER_MINUTE: int = int(os.getenv("RATE_LIMIT_VOICE_PER_MINUTE", "30"))
+    RATE_LIMIT_CALL_TRIGGER_PER_HOUR: int = int(os.getenv("RATE_LIMIT_CALL_TRIGGER_PER_HOUR", "5"))
+    CHAT_MAX_MESSAGE_CHARS: int = int(os.getenv("CHAT_MAX_MESSAGE_CHARS", "2000"))
+    TTS_MAX_CHARS: int = int(os.getenv("TTS_MAX_CHARS", "1000"))
+    VOICE_MAX_AUDIO_BYTES: int = int(os.getenv("VOICE_MAX_AUDIO_BYTES", str(10 * 1024 * 1024)))
 
 
 settings = Settings()

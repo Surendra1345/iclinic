@@ -27,6 +27,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from src.config.settings import settings
 from src.constants.enums import SlotStatus
+from src.control.agents.consent import patient_agreed
 from src.control.agents.state import AWAITING_HANDOFF_CONTACT, CONFIRMATION_AWAITING
 from src.control.agents.tools import clinic_directory, slot_tools
 from src.control.agents.tools.booking_tools import book_appointment, check_patient_active_appointment
@@ -320,15 +321,50 @@ class Toolbox:
         self.s["active_appointment_details"] = active
         return active
 
+    def _hold_expired(self) -> bool:
+        """True when the hold on the slot this conversation was given has run out."""
+        raw = self.s.get("hold_expires_at")
+        if not raw:
+            return False
+        try:
+            expires = datetime.fromisoformat(str(raw))
+        except ValueError:
+            return False
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        return datetime.now(timezone.utc) >= expires
+
+    def _note_hold(self) -> None:
+        # A few seconds of margin, so this side gives up on a hold slightly before the database does.
+        lifetime = timedelta(minutes=settings.SLOT_RESERVATION_TIMEOUT_MINUTES) - timedelta(seconds=10)
+        self.s["hold_expires_at"] = (datetime.now(timezone.utc) + lifetime).isoformat()
+
+    async def _ensure_hold(self) -> Optional[Dict[str, Any]]:
+        """Before a write: if the hold ran out while the patient decided, take it again or say it is gone."""
+        slot_id = self.s.get("target_slot_id")
+        if not slot_id or not self._hold_expired():
+            return None
+        try:
+            await slot_tools.reserve_slot(slot_id, self.db)
+        except SlotUnavailableError:
+            self.s.update({
+                "target_slot_id": None, "target_slot_details": None, "hold_expires_at": None, "pending_confirmation": None,
+            })
+            return {"status": "slot_unavailable", "message": "The hold on that time ran out and someone else took it. Search again and offer other times."}
+        self._note_hold()
+        return None
+
     async def _release(self) -> None:
         slot_id = self.s.get("target_slot_id")
-        if slot_id:
+        # Once a hold has run out the slot may belong to another patient by now, so it is not ours to give back.
+        if slot_id and not self._hold_expired():
             try:
                 await slot_tools.release_slot(slot_id, self.db)
             except Exception:
                 logger.warning("Could not release held slot %s", slot_id, exc_info=True)
         self.s["target_slot_id"] = None
         self.s["target_slot_details"] = None
+        self.s["hold_expires_at"] = None
 
     def _apply_patient(self, patient: Dict[str, Any]) -> None:
         s = self.s
@@ -354,6 +390,10 @@ class Toolbox:
         quoted = _words(quote)
         if not quoted or len(quoted) > 120 or quoted not in self.message:
             return {"status": "consent_not_found", "message": "consent_quote must be the patient's own words, copied from their latest message."}
+        if (reason := patient_agreed(self.s.get("latest_user_speech") or "", quote, action)):
+            return {"status": "consent_unclear", "message": (
+                f"The patient's latest message is not a clear yes ({reason}). Do not write anything. Reply to what they said, "
+                "ask the yes/no question again if needed, and wait for a clear answer in their next message.")}
         return None
 
     # ── Clinic information ────────────────────────────────────────────────────
@@ -568,7 +608,7 @@ class Toolbox:
         slot = next((o for o in (self.s.get("offered_slots") or []) if o["slot_id"] == slot_id), None)
         if slot is None:
             return {"status": "not_offered", "message": "Only a slot_id from the latest search_slots result can be held."}
-        if self.s.get("target_slot_id") == slot_id:
+        if self.s.get("target_slot_id") == slot_id and not self._hold_expired():
             return {"status": "held", "slot": public_slot(slot), "already_held": True}
         await self._release()
         try:
@@ -577,6 +617,7 @@ class Toolbox:
             self.s["offered_slots"] = [o for o in self.s["offered_slots"] if o["slot_id"] != slot_id]
             return {"status": "slot_taken", "message": "Someone just took that time. Offer the other options or search again."}
         self.s["target_slot_id"], self.s["target_slot_details"] = slot_id, slot
+        self._note_hold()
         self.s["pending_confirmation"] = None
         self.confirmation_asked = False
         return {"status": "held", "slot": public_slot(slot), "held_for_minutes": settings.SLOT_RESERVATION_TIMEOUT_MINUTES}
@@ -646,7 +687,7 @@ class Toolbox:
         s = self.s
         s.update({
             "booking_confirmed": True, "intent": intent, "target_slot_id": None, "target_slot_details": None,
-            "offered_slots": [], "pending_confirmation": None,
+            "hold_expires_at": None, "offered_slots": [], "pending_confirmation": None,
         })
         return await queue_confirmation(
             self.db, action=action, appointment_id=appointment_id, conversation_id=s.get("conversation_id"),
@@ -658,6 +699,8 @@ class Toolbox:
         if self._closed():
             return self._closed()
         if (blocked := self._need_identity()) or (blocked := self._consent("book", consent_quote)):
+            return blocked
+        if (blocked := await self._ensure_hold()):
             return blocked
         s = self.s
         visit_type = DEFAULT_VISIT_TYPE
@@ -688,6 +731,8 @@ class Toolbox:
         if not await self._active_appointment():
             return {"status": "no_active_appointment"}
         if (blocked := self._consent("reschedule", consent_quote)):
+            return blocked
+        if (blocked := await self._ensure_hold()):
             return blocked
         s = self.s
         active, slot = dict(s["active_appointment_details"]), dict(s["target_slot_details"])

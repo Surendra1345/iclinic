@@ -20,9 +20,9 @@
   sent, and older appointments are marked as outbound-call bookings. New records are correct.
 - **Booking for someone else:** the assistant books only for the verified patient. A request such as "for my mother" is explained and offered to the front desk instead.
 - **Access control:** the front desk dashboard needs a login. The patient chat, voice endpoints and Twilio webhooks are open
-  by design; restrict access at the cloud level. The outbound-call allowlist (`OUTBOUND_CALL_ALLOWED_NUMBERS`) does nothing
-  until it is set.
-- **Login:** one shared front desk account with a simple password; the login attempt limit is per server process.
+  by design; restrict access at the cloud level. The public endpoints are rate limited and size limited, and in production
+  (`APP_ENV=production`) the outbound-call trigger refuses every number until `OUTBOUND_CALL_ALLOWED_NUMBERS` is set.
+- **Login:** one shared front desk account with a simple password; the login attempt limit and the rate limits are counted per server process.
 
 ## Next steps
 1. Deploy to the approved cloud environment, set the front desk password, secret and call allowlist, and restrict public access.

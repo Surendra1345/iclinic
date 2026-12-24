@@ -1,3 +1,4 @@
+import { friendlyRequestError, microphoneErrorMessage } from '../../../lib/errors'
 import { formatClockIST } from '../../../lib/utils'
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { Mic, MicOff, X, Volume2, Sparkles, AlertCircle } from 'lucide-react'
@@ -184,10 +185,10 @@ export const VoiceOverlay: React.FC<VoiceOverlayProps> = ({
           console.warn('VAD AudioContext init failed:', e)
         }
       }
-    } catch {
+    } catch (error) {
       stream?.getTracks().forEach((track) => track.stop())
       setIsListening(false)
-      setSpeechError('Microphone access failed. Please allow microphone access and try again.')
+      setSpeechError(microphoneErrorMessage(error))
     }
   }, [])
   startListeningRef.current = startListening
@@ -331,13 +332,16 @@ export const VoiceOverlay: React.FC<VoiceOverlayProps> = ({
 
     try {
       const response = await patientService.sendVoiceAssistantTurn(audio, sessionId)
-      setTranscript(response.transcript)
-      onNewMessage({
-        id: `u_${Date.now()}`,
-        sender: 'patient',
-        text: response.transcript,
-        timestamp: formatClockIST(),
-      })
+      setTranscript(response.transcript ?? '')
+      // Nothing was understood: show only the assistant's "please say that again", not an empty patient bubble.
+      if (response.transcript?.trim()) {
+        onNewMessage({
+          id: `u_${Date.now()}`,
+          sender: 'patient',
+          text: response.transcript,
+          timestamp: formatClockIST(),
+        })
+      }
 
       const botMsg: ChatMessage = {
         id: `a_${Date.now()}`,
@@ -355,7 +359,11 @@ export const VoiceOverlay: React.FC<VoiceOverlayProps> = ({
         response?: { data?: { detail?: string } }
       })?.response?.data?.detail
       const fallback = 'I could not complete that voice request. Please try speaking again.'
-      setSpeechError(responseDetail || 'The voice service could not complete this turn. Your saved transcript, if received, remains in the conversation history.')
+      setSpeechError(
+        friendlyRequestError(error) ||
+          responseDetail ||
+          'The voice service could not complete this turn. Your saved transcript, if received, remains in the conversation history.',
+      )
       setLastAgentSpeech(fallback)
       playAgentVoice(fallback)
     } finally {
@@ -392,6 +400,10 @@ export const VoiceOverlay: React.FC<VoiceOverlayProps> = ({
           if (isOpenRef.current) {
             playAgentVoice(greeting, res.audio_url)
           }
+        })
+        .catch(() => {
+          // The speech service is unavailable: the browser's own voice still greets the patient.
+          if (isOpenRef.current) playAgentVoice(greeting)
         })
         .catch(() => {
           if (isOpenRef.current) {

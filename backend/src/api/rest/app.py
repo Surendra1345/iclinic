@@ -16,7 +16,9 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy import text
 
 from src.config.settings import settings
-from src.api.middleware.correlation import CorrelationMiddleware
+from src.config.startup_checks import log_configuration_warnings
+from src.api.middleware.correlation import CorrelationMiddleware, safe_request_id
+from src.api.middleware.limits import BodySizeLimitMiddleware
 from src.data.clients.postgres import AsyncSessionLocal
 from src.observability.logging import configure_logging
 from src.observability.metrics import database_operation_duration_seconds
@@ -27,6 +29,7 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup and shutdown hooks."""
+    log_configuration_warnings()
     from src.control.agents.graph import (
         close_persistent_checkpointer,
         initialize_persistent_checkpointer,
@@ -46,6 +49,14 @@ async def lifespan(app: FastAPI):
     await close_persistent_checkpointer()
 
 
+def allowed_cors_origins() -> list[str]:
+    """Origins from CORS_ALLOWED_ORIGINS; development allows any origin when none is listed, production none."""
+    origins = [origin.strip() for origin in settings.CORS_ALLOWED_ORIGINS.split(",") if origin.strip()]
+    if not origins and settings.APP_ENV.lower() != "production":
+        return ["*"]
+    return origins
+
+
 def create_app() -> FastAPI:
     configure_logging()
     app = FastAPI(
@@ -53,16 +64,21 @@ def create_app() -> FastAPI:
         version="1.0.0",
         lifespan=lifespan,
     )
+    app.add_middleware(BodySizeLimitMiddleware)
     app.add_middleware(CorrelationMiddleware)
 
     # ── CORS ─────────────────────────────────────────────────────────────────
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    # The site and the API are served from one address, so production needs no CORS at all. Login uses a bearer
+    # token in a header, not a cookie, so credentials are never allowed cross-origin.
+    origins = allowed_cors_origins()
+    if origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type"],
+        )
 
     from src.api.rest.routes.voice import calls_router, twiml_router
     from src.api.rest.routes.voice_assistant import router as voice_assistant_router
@@ -82,7 +98,7 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception):
-        request_id = request.headers.get("X-Request-ID", "-")
+        request_id = safe_request_id(request.headers.get("X-Request-ID", ""))
         logger.exception("Unhandled request error path=%s request_id=%s", request.url.path, request_id)
         if request.url.path.startswith("/twilio/"):
             return Response(

@@ -19,6 +19,7 @@ def configured_account(monkeypatch):
     monkeypatch.setattr(settings, "FRONTDESK_PASSWORD", PASSWORD)
     monkeypatch.setattr(settings, "AUTH_SECRET", "test-secret")
     auth_service.login_limiter._failures.clear()
+    auth_service.account_limiter._failures.clear()
 
 
 @pytest.fixture

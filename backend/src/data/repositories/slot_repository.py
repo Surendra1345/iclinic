@@ -4,7 +4,7 @@ from datetime import datetime, time, timedelta, timezone
 from typing import Optional
 
 # pyrefly: ignore[missing-import]
-from sqlalchemy import Time, select, update, and_, func
+from sqlalchemy import Time, select, update, and_, func, or_
 # pyrefly: ignore[missing-import]
 from sqlalchemy.ext.asyncio import AsyncSession
 # pyrefly: ignore[missing-import]
@@ -16,121 +16,24 @@ from src.core.exceptions import SlotUnavailableError
 from src.data.models.postgres.slot import Slot
 
 
+def _open_for_booking(now: datetime):
+    """A slot can be offered or held when it is available, or when the hold on it has run out.
+
+    The scheduler gives expired holds back once a minute; until it does, an expired hold must not keep the time
+    away from other patients.
+    """
+    return or_(
+        Slot.status == SlotStatus.AVAILABLE,
+        and_(Slot.status == SlotStatus.RESERVED, Slot.reserved_until.is_not(None), Slot.reserved_until < now),
+    )
+
+
 class SlotRepository:
 
     def __init__(self, db: AsyncSession):
         self.db = db
 
     # ── Queries ───────────────────────────────────────────────────────────────
-
-    async def get_available_slots(self, limit: int = 5) -> list[Slot]:
-        """Return next N available future slots ordered by start_time."""
-        from src.data.models.postgres.provider import Provider
-        result = await self.db.scalars(
-            select(Slot)
-            .options(selectinload(Slot.provider).selectinload(Provider.location))
-            .where(Slot.status == SlotStatus.AVAILABLE, Slot.start_time > datetime.utcnow())
-            .order_by(Slot.start_time)
-            .limit(limit)
-        )
-        return list(result.all())
-
-    async def get_slots_by_specialty(self, specialty: str, limit: int = 5) -> list[Slot]:
-        """Slots filtered by provider specialty (future only)."""
-        from src.data.models.postgres.provider import Provider
-        result = await self.db.scalars(
-            select(Slot)
-            .options(selectinload(Slot.provider).selectinload(Provider.location))
-            .join(Slot.provider)
-            .where(
-                Slot.status == SlotStatus.AVAILABLE,
-                Slot.start_time > datetime.utcnow(),
-                Provider.specialty.ilike(f"%{specialty}%"),
-                Provider.is_active == True,
-            )
-            .order_by(Slot.start_time)
-            .limit(limit)
-        )
-        return list(result.all())
-
-    async def get_slots_by_doctor_name(self, doctor_name: str, limit: int = 5) -> list[Slot]:
-        """Slots for a provider whose name matches (case-insensitive fuzzy)."""
-        from src.data.models.postgres.provider import Provider
-        result = await self.db.scalars(
-            select(Slot)
-            .options(selectinload(Slot.provider).selectinload(Provider.location))
-            .join(Slot.provider)
-            .where(
-                Slot.status == SlotStatus.AVAILABLE,
-                Slot.start_time > datetime.utcnow(),
-                Provider.full_name.ilike(f"%{doctor_name}%"),
-                Provider.is_active == True,
-            )
-            .order_by(Slot.start_time)
-            .limit(limit)
-        )
-        return list(result.all())
-
-    async def get_slots_by_location(self, location_name: str, limit: int = 5) -> list[Slot]:
-        """Slots filtered by location name."""
-        from src.data.models.postgres.provider import Provider
-        from src.data.models.postgres.location import Location
-        result = await self.db.scalars(
-            select(Slot)
-            .options(selectinload(Slot.provider).selectinload(Provider.location))
-            .join(Slot.provider)
-            .join(Provider.location)
-            .where(
-                Slot.status == SlotStatus.AVAILABLE,
-                Slot.start_time > datetime.utcnow(),
-                Location.name.ilike(f"%{location_name}%"),
-                Provider.is_active == True,
-            )
-            .order_by(Slot.start_time)
-            .limit(limit)
-        )
-        return list(result.all())
-
-    async def get_slots_by_specialty_and_location(self, specialty: str, location_name: str, limit: int = 5) -> list[Slot]:
-        """Slots filtered by both specialty and location name."""
-        from src.data.models.postgres.provider import Provider
-        from src.data.models.postgres.location import Location
-        result = await self.db.scalars(
-            select(Slot)
-            .options(selectinload(Slot.provider).selectinload(Provider.location))
-            .join(Slot.provider)
-            .join(Provider.location)
-            .where(
-                Slot.status == SlotStatus.AVAILABLE,
-                Slot.start_time > datetime.utcnow(),
-                Provider.specialty.ilike(f"%{specialty}%"),
-                Location.name.ilike(f"%{location_name}%"),
-                Provider.is_active == True,
-            )
-            .order_by(Slot.start_time)
-            .limit(limit)
-        )
-        return list(result.all())
-
-    async def get_slots_by_datetime_range(
-        self,
-        start: datetime,
-        end: datetime,
-        limit: int = 5,
-    ) -> list[Slot]:
-        """Slots within a datetime window (future only)."""
-        now = datetime.utcnow()
-        result = await self.db.scalars(
-            select(Slot)
-            .where(
-                Slot.status == SlotStatus.AVAILABLE,
-                Slot.start_time >= max(start, now),
-                Slot.start_time <= end,
-            )
-            .order_by(Slot.start_time)
-            .limit(limit)
-        )
-        return list(result.all())
 
     async def get_slots_by_criteria(
         self,
@@ -153,7 +56,7 @@ class SlotRepository:
             .options(selectinload(Slot.provider).selectinload(Provider.location))
             .join(Slot.provider)
             .join(Provider.location)
-            .where(Slot.status == SlotStatus.AVAILABLE, Provider.is_active == True)
+            .where(_open_for_booking(now), Provider.is_active == True)
         )
         if start_time_gte:
             if start_time_gte.tzinfo is None:
@@ -194,19 +97,23 @@ class SlotRepository:
     async def reserve_slot(self, slot_id: uuid.UUID, patient_id: Optional[uuid.UUID] = None) -> Slot:
         """
         Mark slot as RESERVED (with FOR UPDATE lock).
-        Raises ValueError if slot is not available.
+        Raises SlotUnavailableError if the slot is booked, or held by someone whose hold has not run out yet.
         """
+        now = datetime.now(timezone.utc)
         result = await self.db.scalars(
             select(Slot).where(Slot.id == slot_id).with_for_update()
         )
         slot = result.one_or_none()
         if not slot:
             raise SlotUnavailableError(f"Slot {slot_id} not found")
-        if slot.status != SlotStatus.AVAILABLE:
+        held_by_someone = (
+            slot.status == SlotStatus.RESERVED and slot.reserved_until is not None and slot.reserved_until >= now
+        )
+        if slot.status == SlotStatus.BOOKED or held_by_someone:
             raise SlotUnavailableError(f"Slot {slot_id} is no longer available (status={slot.status})")
 
         slot.status = SlotStatus.RESERVED
-        slot.reserved_until = datetime.utcnow() + timedelta(
+        slot.reserved_until = now + timedelta(
             minutes=settings.SLOT_RESERVATION_TIMEOUT_MINUTES
         )
         await self.db.flush()
@@ -242,7 +149,7 @@ class SlotRepository:
             .where(
                 and_(
                     Slot.status == SlotStatus.RESERVED,
-                    Slot.reserved_until < datetime.utcnow(),
+                    Slot.reserved_until < datetime.now(timezone.utc),
                 )
             )
             .values(status=SlotStatus.AVAILABLE, reserved_until=None)
@@ -258,5 +165,8 @@ class SlotRepository:
         """Return seconds remaining on a reservation, or None if not reserved."""
         if slot.reserved_until is None:
             return None
-        delta = slot.reserved_until - datetime.utcnow()
+        reserved_until = slot.reserved_until
+        if reserved_until.tzinfo is None:
+            reserved_until = reserved_until.replace(tzinfo=timezone.utc)
+        delta = reserved_until - datetime.now(timezone.utc)
         return max(delta.total_seconds(), 0)

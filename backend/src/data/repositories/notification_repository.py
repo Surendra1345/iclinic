@@ -1,6 +1,6 @@
 """Notification repository — record sent SMS and Email notifications."""
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from sqlalchemy import select, update
@@ -34,7 +34,7 @@ class NotificationRepository:
             status=status,
             provider_response=provider_response,
             error_detail=error_detail,
-            sent_at=sent_at or (datetime.utcnow() if status == NotificationStatus.SENT else None),
+            sent_at=sent_at or (datetime.now(timezone.utc) if status == NotificationStatus.SENT else None),
         )
         self.db.add(notification)
         await self.db.flush()
@@ -51,7 +51,7 @@ class NotificationRepository:
             .where(Notification.id == notification_id)
             .values(
                 status=NotificationStatus.SENT,
-                sent_at=datetime.utcnow(),
+                sent_at=datetime.now(timezone.utc),
                 provider_response=provider_response,
             )
         )

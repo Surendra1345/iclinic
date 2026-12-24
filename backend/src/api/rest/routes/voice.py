@@ -9,7 +9,7 @@ from html import escape
 from typing import Optional
 from urllib.parse import urlsplit, urlunsplit
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import update
 from twilio.request_validator import RequestValidator
@@ -35,6 +35,7 @@ from src.handlers.http_clients.audio_storage_service import audio_storage_servic
 from src.observability.context import call_id_context
 
 logger = logging.getLogger(__name__)
+from src.utils.security import rate_limited
 
 sarvam_service = SarvamService()
 
@@ -293,14 +294,20 @@ from src.schemas.calls import TriggerCallRequest
 
 
 def _call_allowed(clean_phone: str) -> bool:
-    """True when no allowlist is configured, or the number is on it (guards test and demo deployments)."""
+    """True when the number is on the allowlist.
+
+    With no allowlist, any number is allowed in development, and none in production (OUTBOUND_CALL_REQUIRE_ALLOWLIST),
+    so a public server cannot be used to dial strangers.
+    """
     allowed = {
         normalize_phone(item) for item in settings.OUTBOUND_CALL_ALLOWED_NUMBERS.split(",") if item.strip()
     }
-    return not allowed or clean_phone in allowed
+    if not allowed:
+        return not settings.OUTBOUND_CALL_REQUIRE_ALLOWLIST
+    return clean_phone in allowed
 
 
-@calls_router.post("/calls/trigger")
+@calls_router.post("/calls/trigger", dependencies=[Depends(rate_limited("call-trigger", settings.RATE_LIMIT_CALL_TRIGGER_PER_HOUR, 3600))])
 async def trigger_outbound_call(payload: TriggerCallRequest):
     """
     SINGLE OUTBOUND CALL TRIGGER ENDPOINT.

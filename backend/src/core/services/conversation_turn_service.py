@@ -1,7 +1,9 @@
 """Shared conversation-turn execution and persistence for patient channels."""
+import asyncio
 import logging
 import time
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
@@ -23,6 +25,25 @@ from src.observability.metrics import (
 )
 
 logger = logging.getLogger(__name__)
+
+# One turn at a time per conversation. Two messages sent together (two tabs, a double tap, a late retry) would
+# otherwise both start from the same saved state and could, for example, both hold a slot or answer twice.
+# The lock lives in this process; with several backend processes the database constraints still prevent a double booking.
+_turn_locks: dict[str, list] = {}
+
+
+@asynccontextmanager
+async def one_turn_at_a_time(conversation_id: Any):
+    key = str(conversation_id)
+    entry = _turn_locks.setdefault(key, [asyncio.Lock(), 0])
+    entry[1] += 1
+    try:
+        async with entry[0]:
+            yield
+    finally:
+        entry[1] -= 1
+        if entry[1] == 0:
+            _turn_locks.pop(key, None)
 
 
 @dataclass(frozen=True)
@@ -145,7 +166,12 @@ class ConversationTurnService:
             else:
                 await repo.close(convo_id, OutcomeType.ABANDONED)
 
-    async def run_turn(
+    async def run_turn(self, db: AsyncSession, *, conversation_id: uuid.UUID | str, **kwargs: Any) -> "ConversationTurnResult":
+        """Execute and persist one full turn for chat and all voice transports, one turn at a time per conversation."""
+        async with one_turn_at_a_time(conversation_id):
+            return await self._run_turn(db, conversation_id=conversation_id, **kwargs)
+
+    async def _run_turn(
         self,
         db: AsyncSession,
         *,

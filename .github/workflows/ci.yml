@@ -46,10 +46,10 @@ jobs:
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
       - run: uv sync --frozen
-      # Unit tests only. tests/e2e needs a running server and live model keys, so it never runs in CI.
-      - run: uv run pytest tests -q --ignore=tests/e2e
-      # Proves every migration applies to an empty database.
+      # Proves every migration applies to an empty database, and gives the database tests their tables.
       - run: uv run alembic upgrade head
+      # Unit and database tests. tests/e2e needs a running server and live model keys, so it never runs in CI.
+      - run: uv run pytest tests -q --ignore=tests/e2e
 
   frontend:
     name: Frontend lint and build
